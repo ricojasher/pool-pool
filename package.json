@@ -1,0 +1,11 @@
+{
+  "name": "bot-b",
+  "private": true,
+  "scripts": {
+    "start": "npx tsx botB.ts"
+  },
+  "dependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
