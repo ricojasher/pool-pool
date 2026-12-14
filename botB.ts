@@ -4,10 +4,10 @@ import httpServer from 'http';
 import fs from 'fs';
 
 const pub = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL!, { timeout: 20000, retryCount: 0 }) });
-const WETH = '0x4200000000000000000000000000000000000006' as Address;
+const WETH = getAddress(process.env.TARGET_TOKEN || '0x4200000000000000000000000000000000000006');
 const TOP_N = Number(process.env.TOP_N || '20');
 const MIN_USD = Number(process.env.MIN_LIQ_USD || '500');
-const MAX_FEE_C = Number(process.env.MAX_FEE_C || '2500');
+const MAX_FEE_C = Number(process.env.MAX_FEE_C || '3500');
 const DELAY_MS = Number(process.env.DELAY_MS || '450');
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -42,9 +42,9 @@ const V3_FACTORIES: Address[] = [
   '0x33128a8fC17869897dcE68Ed026d694621f6FDfD',
   '0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865',
 ];
-const V3_FEES = [100, 500];
+const V3_FEES = [100, 500, 3000];
 const AERO_CL = '0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A' as Address;
-const AERO_TICKS = [1, 10, 50, 100];
+const AERO_TICKS = [1, 10, 50, 100, 200];
 const AERO_CL_FEE_ABI = parseAbi(['function getSwapFee(address) view returns (uint24)']);
 
 const otherToken = (p: any): Address =>
@@ -131,7 +131,7 @@ async function main() {
     const mSet = new Set(m.mevTimestamps);
     const tA = otherToken(m);
     for (const s of smalls) {
-      if (s.mevTimestamps.some((t: number) => mSet.has(t))) continue;
+      if (m.pool === s.pool || s.mevTimestamps.some((t: number) => mSet.has(t))) continue;
       const tB = otherToken(s);
       if (tA === tB) continue;
       const key = [tA.toLowerCase(), tB.toLowerCase()].sort().join('-');
@@ -155,7 +155,7 @@ async function main() {
     const mSet = new Set(m.mevTimestamps);
     const tA = otherToken(m);
     for (const s of smalls) {
-      if (s.mevTimestamps.some((t: number) => mSet.has(t))) continue;
+      if (m.pool === s.pool || s.mevTimestamps.some((t: number) => mSet.has(t))) continue;
       const tB = otherToken(s);
 
       if (tA === tB) {
@@ -167,7 +167,7 @@ async function main() {
       } else {
         const key = [tA.toLowerCase(), tB.toLowerCase()].sort().join('-');
         const c = bridgeCache.get(key);
-        if (!c) continue;
+        if (!c || c.pool === m.pool || c.pool === s.pool) continue;
         const totalFee = m.fee + s.fee + c.fee;
         routes.push({
           totalFee,
