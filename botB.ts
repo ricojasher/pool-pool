@@ -4,7 +4,7 @@ import httpServer from 'http';
 import fs from 'fs';
 
 const pub = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL!, { timeout: 20000, retryCount: 0 }) });
-const WETH = getAddress(process.env.TARGET_TOKEN || '0x4200000000000000000000000000000000000006');
+const TARGET = getAddress(process.env.TARGET_TOKEN || '0x4200000000000000000000000000000000000006');
 const TOP_N = Number(process.env.TOP_N || '20');
 const MIN_USD = Number(process.env.MIN_LIQ_USD || '500');
 const MAX_FEE_C = Number(process.env.MAX_FEE_C || '3500');
@@ -17,20 +17,20 @@ const usdcPool = pools.find((p: any) => p.pair === 'WETH/USDC');
 const wethUsd = usdcPool
   ? parseFloat(usdcPool.liquidity.token1) / parseFloat(usdcPool.liquidity.token0)
   : 1475;
-const minWeth = MIN_USD / wethUsd;
+const minTarget = MIN_USD / wethUsd;
 
-const tokenPriceWeth = new Map<string, { rate: number; sym: string }>();
+const tokenPriceTarget = new Map<string, { rate: number; sym: string }>();
 for (const p of pools) {
-  const isT0Weth = p.token0.toLowerCase() === WETH.toLowerCase();
-  const otherAddr = (isT0Weth ? p.token1 : p.token0).toLowerCase();
-  const [wStr, oStr] = isT0Weth
+  const isT0Target = p.token0.toLowerCase() === TARGET.toLowerCase();
+  const otherAddr = (isT0Target ? p.token1 : p.token0).toLowerCase();
+  const [tStr, oStr] = isT0Target
     ? [p.liquidity.token0, p.liquidity.token1]
     : [p.liquidity.token1, p.liquidity.token0];
-  const wAmt = parseFloat(wStr);
+  const tAmt = parseFloat(tStr);
   const oAmt = parseFloat(oStr);
   const sym = oStr.split(' ')[1] || 'UNK';
-  if (wAmt > 0 && oAmt > 0 && !tokenPriceWeth.has(otherAddr)) {
-    tokenPriceWeth.set(otherAddr, { rate: wAmt / oAmt, sym });
+  if (tAmt > 0 && oAmt > 0 && !tokenPriceTarget.has(otherAddr)) {
+    tokenPriceTarget.set(otherAddr, { rate: tAmt / oAmt, sym });
   }
 }
 
@@ -48,7 +48,7 @@ const AERO_TICKS = [1, 10, 50, 100, 200];
 const AERO_CL_FEE_ABI = parseAbi(['function getSwapFee(address) view returns (uint24)']);
 
 const otherToken = (p: any): Address =>
-  getAddress(p.token0.toLowerCase() === WETH.toLowerCase() ? p.token1 : p.token0);
+  getAddress(p.token0.toLowerCase() === TARGET.toLowerCase() ? p.token1 : p.token0);
 
 async function safeMulticall(contracts: any[]) {
   while (true) {
@@ -67,6 +67,10 @@ async function safeMulticall(contracts: any[]) {
 }
 
 async function findBestBridge(tokA: Address, tokB: Address) {
+  const infoA = tokenPriceTarget.get(tokA.toLowerCase());
+  const infoB = tokenPriceTarget.get(tokB.toLowerCase());
+  if (!infoA || !infoB || infoA.sym.toLowerCase() === infoB.sym.toLowerCase()) return null;
+
   const calls = [
     ...V3_FACTORIES.flatMap((f) =>
       V3_FEES.map((fee) => ({ address: f, abi: V3_ABI, functionName: 'getPool' as const, args: [tokA, tokB, fee] }))
@@ -96,9 +100,6 @@ async function findBestBridge(tokA: Address, tokB: Address) {
 
   const decA = det[0].status === 'success' ? Number(det[0].result) : 18;
   const decB = det[1].status === 'success' ? Number(det[1].result) : 18;
-  const infoA = tokenPriceWeth.get(tokA.toLowerCase());
-  const infoB = tokenPriceWeth.get(tokB.toLowerCase());
-  if (!infoA || !infoB) return null;
 
   let best: { pool: Address; fee: number; usdLiq: number; score: number; pair: string } | null = null;
 
@@ -121,8 +122,8 @@ async function findBestBridge(tokA: Address, tokB: Address) {
 }
 
 async function main() {
-  const majors = pools.slice(0, TOP_N).filter((p: any) => p.totalLiquidityWeth >= minWeth && p.fee != null);
-  const smalls = pools.slice(TOP_N).filter((p: any) => p.totalLiquidityWeth >= minWeth && p.fee != null);
+  const majors = pools.slice(0, TOP_N).filter((p: any) => p.totalLiquidityWeth >= minTarget && p.fee != null);
+  const smalls = pools.slice(TOP_N).filter((p: any) => p.totalLiquidityWeth >= minTarget && p.fee != null);
 
   const bridgeCache = new Map<string, Awaited<ReturnType<typeof findBestBridge>>>();
   const keysToFetch: [string, Address, Address][] = [];
@@ -131,7 +132,8 @@ async function main() {
     const mSet = new Set(m.mevTimestamps);
     const tA = otherToken(m);
     for (const s of smalls) {
-      if (m.pool === s.pool || s.mevTimestamps.some((t: number) => mSet.has(t))) continue;
+      if (m.pool === s.pool) continue;
+      if (s.mevTimestamps.some((t: number) => mSet.has(t))) continue;
       const tB = otherToken(s);
       if (tA === tB) continue;
       const key = [tA.toLowerCase(), tB.toLowerCase()].sort().join('-');
@@ -142,7 +144,7 @@ async function main() {
     }
   }
 
-  console.log(`CHECKING_BRIDGES | uniqueTokenPairs=${keysToFetch.length} | minUsd=$${MIN_USD}`);
+  console.log(`CHECKING_BRIDGES | target=${TARGET} | uniqueTokenPairs=${keysToFetch.length} | minUsd=$${MIN_USD}`);
   for (let i = 0; i < keysToFetch.length; i++) {
     const [key, tA, tB] = keysToFetch[i];
     bridgeCache.set(key, await findBestBridge(tA, tB));
@@ -155,7 +157,8 @@ async function main() {
     const mSet = new Set(m.mevTimestamps);
     const tA = otherToken(m);
     for (const s of smalls) {
-      if (m.pool === s.pool || s.mevTimestamps.some((t: number) => mSet.has(t))) continue;
+      if (m.pool === s.pool) continue;
+      if (s.mevTimestamps.some((t: number) => mSet.has(t))) continue;
       const tB = otherToken(s);
 
       if (tA === tB) {
